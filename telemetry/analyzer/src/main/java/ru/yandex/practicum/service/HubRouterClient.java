@@ -27,6 +27,7 @@ public class HubRouterClient {
                     request.getAction().getType());
         } catch (StatusRuntimeException e) {
             log.error("Ошибка gRPC при отправке команды в HubRouter: {}", e.getStatus(), e);
+            throw e;
         }
     }
 }

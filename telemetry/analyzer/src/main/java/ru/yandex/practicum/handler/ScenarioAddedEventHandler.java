@@ -24,7 +24,6 @@ import ru.yandex.practicum.repository.SensorRepository;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -60,33 +59,32 @@ public class ScenarioAddedEventHandler implements HubEventHandler {
                 .collect(Collectors.toMap(Sensor::getId, Function.identity()));
 
         if (sensorsMap.size() != sensorIds.size()) {
-            log.warn("Не все датчики для сценария '{}' найдены у хаба {}", scenarioName, hubId);
+            log.warn("Не все датчики для сценария '{}' найдены в хабе {}", scenarioName, hubId);
             return;
         }
 
-        scenarioRepository.findByHubIdAndName(hubId, scenarioName)
-                .ifPresent(scenario -> {
-                    scenarioRepository.delete(scenario);
-                    scenarioRepository.flush();
-                });
+        Scenario scenario = scenarioRepository.findByHubIdAndName(hubId, scenarioName)
+                .orElseGet(() -> scenarioRepository.save(
+                        Scenario.builder()
+                                .hubId(hubId)
+                                .name(scenarioName)
+                                .actions(new HashMap<>())
+                                .conditions(new ArrayList<>())
+                                .build()
+                ));
 
-        Map<Sensor, Action> actionsMap = new HashMap<>();
+        scenario.getActions().clear();
+        scenario.getConditions().clear();
+        scenarioRepository.flush();
+
         for (DeviceActionAvro actAvro : payload.getActions()) {
             Action action = Action.builder()
                     .type(ActionType.valueOf(actAvro.getType().name()))
                     .value(actAvro.getValue())
                     .build();
-            actionsMap.put(sensorsMap.get(actAvro.getSensorId()), action);
+            scenario.getActions().put(sensorsMap.get(actAvro.getSensorId()), action);
         }
 
-        Scenario scenario = Scenario.builder()
-                .hubId(hubId)
-                .name(scenarioName)
-                .actions(actionsMap)
-                .build();
-        scenario = scenarioRepository.save(scenario);
-
-        List<ScenarioCondition> scenarioConditions = new ArrayList<>();
         for (ScenarioConditionAvro condAvro : payload.getConditions()) {
             Condition condition = Condition.builder()
                     .type(ConditionType.valueOf(condAvro.getType().name()))
@@ -96,7 +94,7 @@ public class ScenarioAddedEventHandler implements HubEventHandler {
             condition = conditionRepository.save(condition);
 
             Sensor sensor = sensorsMap.get(condAvro.getSensorId());
-            scenarioConditions.add(ScenarioCondition.builder()
+            scenario.getConditions().add(ScenarioCondition.builder()
                     .id(new ScenarioConditionId(scenario.getId(), sensor.getId(), condition.getId()))
                     .scenario(scenario)
                     .sensor(sensor)
@@ -104,9 +102,8 @@ public class ScenarioAddedEventHandler implements HubEventHandler {
                     .build());
         }
 
-        scenario.getConditions().addAll(scenarioConditions);
         scenarioRepository.save(scenario);
-        log.info("Сохранён сценарий '{}' для хаба {}", scenarioName, hubId);
+        log.info("Сохранён/обновлён сценарий '{}' для хаба {}", scenarioName, hubId);
     }
 
     private Integer mapConditionValue(Object value) {

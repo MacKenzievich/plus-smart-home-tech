@@ -9,6 +9,7 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.errors.WakeupException;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -19,11 +20,14 @@ import ru.yandex.practicum.kafka.telemetry.event.SensorStateAvro;
 import ru.yandex.practicum.kafka.telemetry.event.SensorsSnapshotAvro;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 
 @Slf4j
 @Component
@@ -40,11 +44,17 @@ public class AggregationStarter {
     @Value("${aggregator.kafka.topics.snapshots}")
     private String snapshotsTopic;
 
+    @Value("${aggregator.kafka.consumer.group-id}")
+    private String groupId;
+
+    @Value("${aggregator.kafka.consumer.auto-offset-reset}")
+    private String autoOffsetReset;
+
     public void start() {
         Properties consumerProps = new Properties();
         consumerProps.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
-        consumerProps.put(ConsumerConfig.GROUP_ID_CONFIG, "aggregator-group");
-        consumerProps.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        consumerProps.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
+        consumerProps.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, autoOffsetReset);
         consumerProps.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
         consumerProps.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         consumerProps.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, SensorEventDeserializer.class.getName());
@@ -63,19 +73,37 @@ public class AggregationStarter {
             consumer.subscribe(List.of(sensorsTopic));
             while (true) {
                 ConsumerRecords<String, SensorEventAvro> records = consumer.poll(Duration.ofMillis(500));
+                if (records.isEmpty()) {
+                    continue;
+                }
+
+                List<Future<RecordMetadata>> futures = new ArrayList<>();
                 for (ConsumerRecord<String, SensorEventAvro> record : records) {
                     updateState(record.value()).ifPresent(snapshot ->
-                            producer.send(new ProducerRecord<>(snapshotsTopic, snapshot.getHubId(), snapshot))
+                            futures.add(producer.send(new ProducerRecord<>(snapshotsTopic, snapshot.getHubId(), snapshot)))
                     );
                 }
-                producer.flush();
+
+                for (Future<RecordMetadata> future : futures) {
+                    future.get();
+                }
+
                 consumer.commitSync();
             }
         } catch (WakeupException ignored) {
             log.info("Остановка Aggregator");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Поток обработки Aggregator был прерван", e);
+        } catch (ExecutionException e) {
+            log.error("Ошибка при отправке снапшота в Kafka, offset не зафиксирован", e);
         } finally {
-            consumer.close();
-            producer.close();
+            try {
+                producer.flush();
+            } finally {
+                consumer.close();
+                producer.close(Duration.ofSeconds(5));
+            }
         }
     }
 

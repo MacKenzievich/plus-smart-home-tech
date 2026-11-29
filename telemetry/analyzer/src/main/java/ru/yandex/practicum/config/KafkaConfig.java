@@ -37,7 +37,7 @@ public class KafkaConfig {
         private Map<String, String> snapshots;
     }
 
-    @Bean
+    @Bean(destroyMethod = "")
     public KafkaConsumer<String, HubEventAvro> hubEventConsumer() {
         Properties props = new Properties();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
@@ -47,7 +47,7 @@ public class KafkaConfig {
         return new KafkaConsumer<>(props);
     }
 
-    @Bean
+    @Bean(destroyMethod = "")
     public KafkaConsumer<String, SensorsSnapshotAvro> snapshotConsumer() {
         Properties props = new Properties();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);

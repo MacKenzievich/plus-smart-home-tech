@@ -42,6 +42,9 @@ public class HubEventProcessor implements Runnable {
 
             while (true) {
                 ConsumerRecords<String, HubEventAvro> records = consumer.poll(Duration.ofMillis(500));
+                if (records.isEmpty()) {
+                    continue;
+                }
 
                 for (ConsumerRecord<String, HubEventAvro> record : records) {
                     HubEventAvro event = record.value();
@@ -58,13 +61,15 @@ public class HubEventProcessor implements Runnable {
                         log.warn("Не найден обработчик для события хаба типа: {}", payloadType);
                     }
                 }
+
+                consumer.commitSync();
             }
         } catch (WakeupException ignored) {
-            log.info("Получен сигнал остановки для HubEventProcessor");
+            log.info("Получен сигнал завершения для HubEventProcessor");
         } catch (Exception e) {
             log.error("Ошибка во время обработки событий хаба", e);
         } finally {
-            log.info("Закрываем консьюмер событий хаба");
+            log.info("Закрытие консьюмера событий хаба");
             consumer.close();
         }
     }

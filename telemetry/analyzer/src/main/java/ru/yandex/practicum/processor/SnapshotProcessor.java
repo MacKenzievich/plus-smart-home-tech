@@ -49,16 +49,13 @@ public class SnapshotProcessor {
                 }
             }
         } catch (WakeupException ignored) {
-            log.info("Получен сигнал остановки для SnapshotProcessor");
+            log.info("Получен сигнал завершения для SnapshotProcessor");
         } catch (Exception e) {
             log.error("Ошибка во время обработки снапшотов", e);
         } finally {
-            try {
-                consumer.commitSync();
-            } finally {
-                log.info("Закрываем консьюмер снапшотов");
-                consumer.close();
-            }
+            log.info("Закрытие консьюмера снапшотов");
+            consumer.close();
         }
     }
 }
+
