@@ -12,12 +12,15 @@ public record OrderItemRequest(
         @NotNull(message = "ID товара обязателен")
         Long productId,
 
+        @NotBlank(message = "Название товара обязательно")
         String productName,
 
         @NotNull(message = "Количество обязательно")
         @Min(value = 1, message = "Количество должно быть не менее 1")
         Integer quantity,
 
+        @NotNull(message = "Цена товара обязательна")
+        @DecimalMin(value = "0.01", message = "Цена должна быть больше 0")
         BigDecimal price
 ) {
 }

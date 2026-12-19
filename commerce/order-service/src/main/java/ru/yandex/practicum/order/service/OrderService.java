@@ -27,10 +27,7 @@ public class OrderService {
     @Transactional
     public OrderDto createOrder(CreateOrderRequest request) {
         BigDecimal totalPrice = request.items().stream()
-                .map(item -> {
-                    BigDecimal unitPrice = item.price() != null ? item.price() : BigDecimal.ZERO;
-                    return unitPrice.multiply(BigDecimal.valueOf(item.quantity()));
-                })
+                .map(item -> item.price().multiply(BigDecimal.valueOf(item.quantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         Order order = Order.builder()
@@ -44,9 +41,9 @@ public class OrderService {
         for (OrderItemRequest itemReq : request.items()) {
             OrderItem item = OrderItem.builder()
                     .productId(itemReq.productId())
-                    .productName(itemReq.productName() != null ? itemReq.productName() : "Товар #" + itemReq.productId())
+                    .productName(itemReq.productName())
                     .quantity(itemReq.quantity())
-                    .price(itemReq.price() != null ? itemReq.price() : BigDecimal.ZERO)
+                    .price(itemReq.price())
                     .build();
             order.addItem(item);
         }
