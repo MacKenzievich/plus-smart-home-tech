@@ -19,8 +19,8 @@ public record OrderItemRequest(
         @Min(value = 1, message = "Количество должно быть не менее 1")
         Integer quantity,
 
-        @NotNull(message = "Цена обязательна")
-        @DecimalMin(value = "0.01", message = "Цена должна быть больше нуля")
+        @NotNull(message = "Цена товара обязательна")
+        @DecimalMin(value = "0.01", message = "Цена должна быть больше 0")
         BigDecimal price
 ) {
 }
