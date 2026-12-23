@@ -11,3 +11,18 @@ spring:
     hibernate:
       ddl-auto: update
     open-in-view: false
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connectTimeout: 2000
+            readTimeout: 3000
+          inventory-service:
+            connectTimeout: 2000
+            readTimeout: 5000
+            loggerLevel: BASIC
+
+logging:
+  level:
+    ru.yandex.practicum.order.feign.InventoryClient: DEBUG

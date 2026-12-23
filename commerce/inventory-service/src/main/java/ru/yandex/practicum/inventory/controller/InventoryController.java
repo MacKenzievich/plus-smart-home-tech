@@ -44,4 +44,8 @@ public class InventoryController {
     public ReserveResponse reserveStock(@Valid @RequestBody ReserveRequest request) {
         return inventoryService.reserveStock(request);
     }
+    @PostMapping("/release")
+    public ReserveResponse releaseStock(@Valid @RequestBody ReserveRequest request) {
+        return inventoryService.releaseStock(request);
+    }
 }
