@@ -74,6 +74,19 @@ public class GatewaySecurityConfig {
                         .build())
                 .toList();
 
+        if (users.isEmpty()) {
+            users = List.of(
+                    User.withUsername("ivan")
+                            .password(passwordEncoder.encode("ivan"))
+                            .roles("USER")
+                            .build(),
+                    User.withUsername("anna")
+                            .password(passwordEncoder.encode("anna"))
+                            .roles("USER", "ADMIN")
+                            .build()
+            );
+        }
+
         return new MapReactiveUserDetailsService(users);
     }
 }
