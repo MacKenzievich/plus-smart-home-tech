@@ -25,6 +25,8 @@ import ru.yandex.practicum.order.feign.ProductClient;
 import ru.yandex.practicum.order.feign.ProductResponse;
 import ru.yandex.practicum.order.repository.OrderRepository;
 import ru.yandex.practicum.order.service.OrderService;
+import ru.yandex.practicum.order.exception.InventoryServiceUnavailableException;
+import ru.yandex.practicum.order.exception.ProductServiceUnavailableException;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -197,4 +199,52 @@ class OrderServiceTest {
                         .headers(Collections.emptyMap())
                         .build());
     }
+
+    @Test
+    void createOrder_productServiceDegraded_savesPendingConfirmationWithPlaceholderItems() {
+        when(productClient.getProductById(7L))
+                .thenThrow(new ProductServiceUnavailableException(7L, new RuntimeException("Timeout")));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CreateOrderRequest request = new CreateOrderRequest(
+                "Иван Петров",
+                "ivan@example.com",
+                List.of(new OrderItemRequest(7L, 2))
+        );
+
+        OrderDto result = orderService.createOrder(request);
+
+        assertEquals(OrderStatus.PENDING_CONFIRMATION.name(), result.status());
+        assertEquals(BigDecimal.ZERO, result.totalPrice());
+        assertNotNull(result.statusDetails());
+        assertEquals(1, result.items().size());
+        assertEquals(7L, result.items().get(0).productId());
+        assertEquals("Товар #7 (ожидает проверки)", result.items().get(0).productName());
+        assertEquals(BigDecimal.ZERO, result.items().get(0).price());
+        verify(inventoryClient, never()).reserveStock(any());
+    }
+
+    @Test
+    void createOrder_inventoryServiceDegraded_savesPendingConfirmationWithProductData() {
+        ProductResponse product = new ProductResponse(1L, "Умная лампа", new BigDecimal("1500.00"), true);
+        when(productClient.getProductById(1L)).thenReturn(product);
+        when(inventoryClient.reserveStock(any()))
+                .thenThrow(new InventoryServiceUnavailableException(1L, new RuntimeException("Timeout")));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CreateOrderRequest request = new CreateOrderRequest(
+                "Иван Петров",
+                "ivan@example.com",
+                List.of(new OrderItemRequest(1L, 2))
+        );
+
+        OrderDto result = orderService.createOrder(request);
+
+        assertEquals(OrderStatus.PENDING_CONFIRMATION.name(), result.status());
+        assertEquals(new BigDecimal("3000.00"), result.totalPrice());
+        assertNotNull(result.statusDetails());
+        assertEquals("Умная лампа", result.items().get(0).productName());
+        assertEquals(new BigDecimal("1500.00"), result.items().get(0).price());
+    }
+
 }

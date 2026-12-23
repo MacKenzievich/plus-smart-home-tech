@@ -13,10 +13,13 @@ import ru.yandex.practicum.order.dto.OrderItemRequest;
 import ru.yandex.practicum.order.entity.Order;
 import ru.yandex.practicum.order.entity.OrderItem;
 import ru.yandex.practicum.order.entity.OrderStatus;
+import ru.yandex.practicum.order.exception.InventoryServiceUnavailableException;
 import ru.yandex.practicum.order.exception.NotFoundException;
 import ru.yandex.practicum.order.exception.OrderProcessingException;
+import ru.yandex.practicum.order.exception.ProductServiceUnavailableException;
 import ru.yandex.practicum.order.feign.InventoryClient;
 import ru.yandex.practicum.order.feign.InventoryReserveRequest;
+import ru.yandex.practicum.order.feign.InventoryReserveResponse;
 import ru.yandex.practicum.order.feign.ProductClient;
 import ru.yandex.practicum.order.feign.ProductResponse;
 import ru.yandex.practicum.order.repository.OrderRepository;
@@ -41,12 +44,31 @@ public class OrderService {
 
     public OrderDto createOrder(CreateOrderRequest request) {
         Map<Long, ProductResponse> productsById = new HashMap<>();
+        boolean catalogDegraded = false;
+
         for (OrderItemRequest itemReq : request.items()) {
             Long productId = itemReq.productId();
-            if (!productsById.containsKey(productId)) {
-                ProductResponse product = fetchActiveProduct(productId);
-                productsById.put(productId, product);
+            if (productsById.containsKey(productId)) {
+                continue;
             }
+
+            switch (fetchProduct(productId)) {
+                case ServiceCallResult.Success<ProductResponse> s -> productsById.put(productId, s.value());
+                case ServiceCallResult.Failure<ProductResponse> f -> throw new OrderProcessingException(f.message());
+                case ServiceCallResult.Degraded<ProductResponse> ignored -> catalogDegraded = true;
+            }
+
+            if (catalogDegraded) {
+                break;
+            }
+        }
+
+        if (catalogDegraded) {
+            Order degradedOrder = transactionTemplate.execute(status -> saveDegradedCatalogOrder(request));
+            if (degradedOrder == null) {
+                throw new OrderProcessingException("Не удалось сохранить заказ");
+            }
+            return toDto(degradedOrder);
         }
 
         Map<Long, Integer> totalQuantitiesByProduct = new LinkedHashMap<>();
@@ -55,19 +77,37 @@ public class OrderService {
         }
 
         List<InventoryReserveRequest> reservedItems = new ArrayList<>();
-        try {
-            for (Map.Entry<Long, Integer> entry : totalQuantitiesByProduct.entrySet()) {
-                InventoryReserveRequest reserveRequest = new InventoryReserveRequest(entry.getKey(), entry.getValue());
-                reserveStock(reserveRequest);
-                reservedItems.add(reserveRequest);
+        boolean inventoryDegraded = false;
+
+        for (Map.Entry<Long, Integer> entry : totalQuantitiesByProduct.entrySet()) {
+            InventoryReserveRequest reserveRequest = new InventoryReserveRequest(entry.getKey(), entry.getValue());
+
+            switch (reserveStock(reserveRequest)) {
+                case ServiceCallResult.Success<InventoryReserveResponse> ignored -> reservedItems.add(reserveRequest);
+                case ServiceCallResult.Failure<InventoryReserveResponse> f -> {
+                    compensateReservations(reservedItems);
+                    throw new OrderProcessingException(f.message());
+                }
+                case ServiceCallResult.Degraded<InventoryReserveResponse> ignored -> inventoryDegraded = true;
             }
 
-            Order savedOrder = transactionTemplate.execute(status -> saveConfirmedOrder(request, productsById));
+            if (inventoryDegraded) {
+                break;
+            }
+        }
+
+        try {
+            OrderStatus targetStatus = inventoryDegraded ? OrderStatus.PENDING_CONFIRMATION : OrderStatus.CONFIRMED;
+            String statusDetails = inventoryDegraded
+                    ? "Склад временно недоступен, резервирование не подтверждено — заказ требует ручной проверки"
+                    : null;
+
+            Order savedOrder = transactionTemplate.execute(
+                    status -> saveOrder(request, productsById, targetStatus, statusDetails));
             if (savedOrder == null) {
                 throw new OrderProcessingException("Не удалось сохранить заказ");
             }
             return toDto(savedOrder);
-
         } catch (RuntimeException ex) {
             compensateReservations(reservedItems);
             if (ex instanceof OrderProcessingException) {
@@ -77,37 +117,39 @@ public class OrderService {
         }
     }
 
-    private ProductResponse fetchActiveProduct(Long productId) {
+    private ServiceCallResult<ProductResponse> fetchProduct(Long productId) {
         try {
             ProductResponse product = productClient.getProductById(productId);
             if (product == null) {
-                throw new OrderProcessingException("Товар с id=" + productId + " не найден");
+                return new ServiceCallResult.Failure<>("Товар с id=" + productId + " не найден");
             }
             if (!Boolean.TRUE.equals(product.active())) {
-                throw new OrderProcessingException("Товар с id=" + productId + " снят с продажи");
+                return new ServiceCallResult.Failure<>("Товар с id=" + productId + " снят с продажи");
             }
-            return product;
+            return new ServiceCallResult.Success<>(product);
+        } catch (OrderProcessingException e) {
+            return new ServiceCallResult.Failure<>(e.getMessage());
         } catch (FeignException.NotFound e) {
-            throw new OrderProcessingException("Товар с id=" + productId + " не найден", e);
-        } catch (FeignException e) {
-            log.error("Ошибка обращения к product-service для productId={}, status={}", productId, e.status(), e);
-            throw new OrderProcessingException("Ошибка при получении информации о товаре из каталога", e);
+            return new ServiceCallResult.Failure<>("Товар с id=" + productId + " не найден");
+        } catch (ProductServiceUnavailableException | FeignException e) {
+            return new ServiceCallResult.Degraded<>("Каталог временно недоступен");
         }
     }
 
-    private void reserveStock(InventoryReserveRequest reserveRequest) {
+    private ServiceCallResult<InventoryReserveResponse> reserveStock(InventoryReserveRequest reserveRequest) {
         try {
-            inventoryClient.reserveStock(reserveRequest);
+            InventoryReserveResponse response = inventoryClient.reserveStock(reserveRequest);
+            return new ServiceCallResult.Success<>(response);
+        } catch (OrderProcessingException e) {
+            return new ServiceCallResult.Failure<>(e.getMessage());
         } catch (FeignException.NotFound e) {
-            throw new OrderProcessingException(
-                    "Складская запись для товара id=" + reserveRequest.productId() + " не найдена", e);
+            return new ServiceCallResult.Failure<>(
+                    "Складская запись для товара id=" + reserveRequest.productId() + " не найдена");
         } catch (FeignException.Conflict e) {
-            throw new OrderProcessingException(
-                    "Недостаточно товара на складе для id=" + reserveRequest.productId(), e);
-        } catch (FeignException e) {
-            log.error("Ошибка обращения к inventory-service при резервировании productId={}, status={}",
-                    reserveRequest.productId(), e.status(), e);
-            throw new OrderProcessingException("Ошибка при резервировании товара на складе", e);
+            return new ServiceCallResult.Failure<>(
+                    "Недостаточно товара на складе для id=" + reserveRequest.productId());
+        } catch (InventoryServiceUnavailableException | FeignException e) {
+            return new ServiceCallResult.Degraded<>("Склад временно недоступен");
         }
     }
 
@@ -118,13 +160,39 @@ public class OrderService {
                 log.info("Компенсация: снят резерв для productId={}, quantity={}",
                         reserved.productId(), reserved.quantity());
             } catch (Exception releaseEx) {
-                log.error("Ошибка при снятии резерва (компенсации) для productId={}, quantity={}",
-                        reserved.productId(), reserved.quantity(), releaseEx);
+                log.error("Не удалось снять резерв при компенсации для productId={}, quantity={}: {}",
+                        reserved.productId(), reserved.quantity(), releaseEx.getMessage());
             }
         }
     }
 
-    private Order saveConfirmedOrder(CreateOrderRequest request, Map<Long, ProductResponse> productsById) {
+    private Order saveDegradedCatalogOrder(CreateOrderRequest request) {
+        Order order = Order.builder()
+                .customerName(request.customerName())
+                .customerEmail(request.customerEmail())
+                .status(OrderStatus.PENDING_CONFIRMATION)
+                .totalPrice(BigDecimal.ZERO)
+                .statusDetails("Каталог временно недоступен — заказ требует ручной проверки")
+                .createdAt(LocalDateTime.now())
+                .build();
+
+        for (OrderItemRequest itemReq : request.items()) {
+            OrderItem item = OrderItem.builder()
+                    .productId(itemReq.productId())
+                    .productName("Товар #" + itemReq.productId() + " (ожидает проверки)")
+                    .quantity(itemReq.quantity())
+                    .price(BigDecimal.ZERO)
+                    .build();
+            order.addItem(item);
+        }
+
+        return orderRepository.save(order);
+    }
+
+    private Order saveOrder(CreateOrderRequest request,
+                            Map<Long, ProductResponse> productsById,
+                            OrderStatus status,
+                            String statusDetails) {
         BigDecimal totalPrice = request.items().stream()
                 .map(item -> {
                     ProductResponse product = productsById.get(item.productId());
@@ -135,8 +203,9 @@ public class OrderService {
         Order order = Order.builder()
                 .customerName(request.customerName())
                 .customerEmail(request.customerEmail())
-                .status(OrderStatus.CONFIRMED)
+                .status(status)
                 .totalPrice(totalPrice)
+                .statusDetails(statusDetails)
                 .createdAt(LocalDateTime.now())
                 .build();
 
