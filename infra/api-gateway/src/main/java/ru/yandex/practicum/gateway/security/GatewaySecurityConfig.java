@@ -30,7 +30,6 @@ public class GatewaySecurityConfig {
                 .logout(ServerHttpSecurity.LogoutSpec::disable)
                 .httpBasic(Customizer.withDefaults())
                 .authorizeExchange(exchanges -> exchanges
-                        // 1. Preflight-запросы и Swagger/OpenAPI
                         .pathMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .pathMatchers(
                                 "/swagger-ui.html",
@@ -90,3 +89,4 @@ public class GatewaySecurityConfig {
         return new MapReactiveUserDetailsService(users);
     }
 }
+
