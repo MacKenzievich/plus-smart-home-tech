@@ -42,7 +42,13 @@ import static org.springframework.web.reactive.function.server.RouterFunctions.r
                 "spring.cloud.gateway.routes[1].predicates[0]=Path=/api/orders/**",
                 "spring.cloud.gateway.routes[2].id=options-test",
                 "spring.cloud.gateway.routes[2].uri=forward:/test-backend",
-                "spring.cloud.gateway.routes[2].predicates[0]=Method=OPTIONS"
+                "spring.cloud.gateway.routes[2].predicates[0]=Method=OPTIONS",
+                "spring.cloud.gateway.routes[3].id=categories-test",
+                "spring.cloud.gateway.routes[3].uri=forward:/test-backend",
+                "spring.cloud.gateway.routes[3].predicates[0]=Path=/api/categories/**",
+                "spring.cloud.gateway.routes[4].id=inventory-test",
+                "spring.cloud.gateway.routes[4].uri=forward:/test-backend",
+                "spring.cloud.gateway.routes[4].predicates[0]=Path=/api/inventory/**"
         }
 )
 @AutoConfigureWebTestClient
@@ -59,6 +65,86 @@ class GatewaySecurityConfigTest {
     void catalogGet_isPublic() {
         webTestClient.get()
                 .uri("/api/products")
+                .exchange()
+                .expectStatus().isOk();
+    }
+
+    @Test
+    void categoriesGet_isPublic() {
+        webTestClient.get()
+                .uri("/api/categories")
+                .exchange()
+                .expectStatus().isOk();
+    }
+
+    @Test
+    void inventoryGet_isPublic() {
+        webTestClient.get()
+                .uri("/api/inventory/1")
+                .exchange()
+                .expectStatus().isOk();
+    }
+
+    @Test
+    void categoryWrite_withoutCredentials_isUnauthorized() {
+        webTestClient.post()
+                .uri("/api/categories")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{}")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void categoryWrite_withUserCredentials_isForbidden() {
+        webTestClient.post()
+                .uri("/api/categories")
+                .header(HttpHeaders.AUTHORIZATION, basic("ivan", "ivan"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{}")
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    @Test
+    void categoryWrite_withAdminCredentials_passesSecurity() {
+        webTestClient.post()
+                .uri("/api/categories")
+                .header(HttpHeaders.AUTHORIZATION, basic("anna", "anna"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{}")
+                .exchange()
+                .expectStatus().isOk();
+    }
+
+    @Test
+    void inventoryWrite_withoutCredentials_isUnauthorized() {
+        webTestClient.put()
+                .uri("/api/inventory/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{}")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void inventoryWrite_withUserCredentials_isForbidden() {
+        webTestClient.put()
+                .uri("/api/inventory/1")
+                .header(HttpHeaders.AUTHORIZATION, basic("ivan", "ivan"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{}")
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    @Test
+    void inventoryWrite_withAdminCredentials_passesSecurity() {
+        webTestClient.put()
+                .uri("/api/inventory/1")
+                .header(HttpHeaders.AUTHORIZATION, basic("anna", "anna"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{}")
                 .exchange()
                 .expectStatus().isOk();
     }
